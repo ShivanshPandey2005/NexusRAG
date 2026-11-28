@@ -68,7 +68,11 @@ def generate_answer(query: str, chunks: List[Dict[str, Any]], user_id: str = "an
             return text, "llm", used
         except Exception:
             logger.exception("LLM call failed; using extractive fallback")
-    lines = ["No LLM answer was generated (no key configured or the daily limit was reached), so these are the most relevant excerpts from your documents:"]
+    if client is None:
+        why = "AI-written answers are turned off in this deployment's configuration"
+    else:
+        why = "the usage limit was reached or the model call failed"
+    lines = [f"No AI-written answer was generated ({why}), so these are the most relevant excerpts from your documents:"]
     for i, c in enumerate(chunks[:3], 1):
         lines.append(f"[{i}] {c['payload']['name']}: {c['payload']['content'][:300].strip()}")
     return "\n\n".join(lines), "extractive", 0
