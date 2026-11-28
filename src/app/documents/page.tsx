@@ -207,7 +207,7 @@ export default function DocumentsPage() {
                 <UploadCloud className="w-6 h-6" />
               </div>
               <p className="text-sm font-semibold text-white">Drag & drop files here, or <span className="text-primary hover:text-accent transition-colors">browse files</span></p>
-              <p className="text-xs text-muted mt-1">Supports PDF, DOCX, TXT, MD up to 25MB. Files are chunked and vectorized locally.</p>
+              <p className="text-xs text-muted mt-1">Supports PDF, DOCX, TXT, MD up to 10MB. Files are chunked and indexed for keyword search. Rows without an Uploaded tag are sample data.</p>
             </label>
           </div>
 
@@ -292,7 +292,7 @@ export default function DocumentsPage() {
                         >
                           <td className="py-3.5 px-4 font-bold text-white flex items-center space-x-2.5">
                             <FileText className="w-4 h-4 text-primary shrink-0" />
-                            <span className="truncate max-w-[160px]">{doc.name}</span>
+                            <span className="truncate max-w-[160px]">{doc.name}{doc.tags.includes('Uploaded') ? '' : ' (sample)'}</span>
                           </td>
                           <td className="py-3.5 px-4 text-muted">{doc.kbName}</td>
                           <td className="py-3.5 px-4 text-muted">{(doc.sizeBytes / 1024).toFixed(1)} KB</td>
@@ -306,7 +306,7 @@ export default function DocumentsPage() {
                                 ? 'text-primary bg-primary/10 animate-pulse'
                                 : 'text-muted-dark bg-muted/10'
                             }`}>
-                              {doc.status}
+                              {doc.tags.includes('Uploaded') ? 'indexed' : 'sample'}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 text-center font-mono text-white font-semibold">{doc.chunkCount}</td>
