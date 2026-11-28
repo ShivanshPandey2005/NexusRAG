@@ -48,6 +48,15 @@ class QdrantVectorStore:
                     }
                 )
                 print(f"Created Qdrant hybrid collection: {collection_name}")
+
+            # Qdrant Cloud rejects filtered searches without a payload index.
+            # Creating an index is idempotent, so also do it for existing collections.
+            for field in ("kb_id", "doc_id"):
+                self.client.create_payload_index(
+                    collection_name=collection_name,
+                    field_name=field,
+                    field_schema=models.PayloadSchemaType.KEYWORD,
+                )
         except Exception as e:
             print(f"Failed to initialize collection {collection_name}: {e}. Enabling memory fallback.")
             self.use_fallback = True
