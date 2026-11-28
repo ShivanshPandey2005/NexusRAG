@@ -48,7 +48,7 @@ export default function LoginPage() {
             Nexus<span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">RAG</span>
           </h1>
           <p className="text-sm text-muted mt-2">
-            Enterprise Knowledge Intelligence Platform
+            Document search and Q&A
           </p>
         </div>
 
