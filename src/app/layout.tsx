@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'NexusRAG - Enterprise Knowledge Intelligence',
+  title: 'NexusRAG - Document search and Q&A',
   description: 'Enterprise knowledge intelligence platform powered by multi-agent Retrieval-Augmented Generation.',
   icons: {
     icon: '/favicon.ico',
