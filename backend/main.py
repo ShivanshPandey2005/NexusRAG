@@ -258,7 +258,7 @@ async def run_query(request: QueryRequest, user: dict = Depends(current_user)):
 @app.get("/api/v1/observability/metrics", tags=["Observability"])
 async def get_observability_metrics(user: dict = Depends(current_user)):
     """Real aggregates computed from logged queries (latency, estimated tokens, count)."""
-    return {"success": True, "metrics": memory_service.get_query_metrics()}
+    return {"success": True, "metrics": memory_service.get_query_metrics(user["id"])}
 
 def uuid_hex() -> str:
     import uuid
