@@ -103,7 +103,7 @@ def test_extractive_fallback_is_honest():
     upload(h, "kb", "pets.txt", "Dogs are loyal animals that bark loudly at strangers.")
     r = client.post("/api/v1/query", headers=h, json={"query": "what are dogs like", "kb_id": "kb"}).json()
     assert r["generation_mode"] == "extractive"
-    assert "No LLM answer was generated" in r["response"] and "high confidence" not in r["response"]
+    assert "No AI-written answer was generated" in r["response"] and "high confidence" not in r["response"]
 
 
 def test_rate_limit_ignores_xff_uses_trusted_header(monkeypatch):
@@ -205,3 +205,16 @@ def test_health_reports_memory_fallback_as_degraded_not_persistent():
     assert r["status"] == "degraded"
     assert r["persistent"] is False
     assert r["vector_store"]["qdrant"] in ("memory_fallback", "unreachable_memory_fallback")
+
+
+def test_metrics_are_scoped_per_user():
+    a = signup("ma@x.com")
+    b = signup("mb@x.com")
+    upload(a, "kbm", "m.txt", "Metrics isolation text about quokkas.")
+    before_b = client.get("/api/v1/observability/metrics", headers=b).json()["metrics"]["total_queries"]
+    before_a = client.get("/api/v1/observability/metrics", headers=a).json()["metrics"]["total_queries"]
+    client.post("/api/v1/query", headers=a, json={"query": "quokkas", "kb_id": "kbm"})
+    after_a = client.get("/api/v1/observability/metrics", headers=a).json()["metrics"]["total_queries"]
+    after_b = client.get("/api/v1/observability/metrics", headers=b).json()["metrics"]["total_queries"]
+    assert after_a == before_a + 1
+    assert after_b == before_b
