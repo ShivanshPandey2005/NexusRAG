@@ -1,108 +1,55 @@
-# 🌌 NexusRAG: Enterprise Multi-Agent Knowledge Intelligence Platform
+# NexusRAG: Multi-Agent RAG Project
 
-### 🚀 Live Deployments
-* **Frontend UI (Vercel):** [https://nexus-rag-dkkz.vercel.app](https://nexus-rag-dkkz.vercel.app)
-* **Backend API (Render):** [https://nexusrag-gdd7.onrender.com](https://nexusrag-gdd7.onrender.com)
+NexusRAG is a RAG (retrieval-augmented generation) project with a FastAPI backend, a LangGraph agent pipeline, a Qdrant vector store and a Next.js interface.
 
-**NexusRAG is not a chatbot.** 
+Live: frontend https://nexus-rag-dkkz.vercel.app, backend https://nexusrag-gdd7.onrender.com (free tiers: the backend sleeps when idle, the first request can take about a minute).
 
-It is a production-grade **Multi-Agent Knowledge Intelligence Platform** that blends Agentic AI, Advanced RAG pipelines, Knowledge Graphs, AI Observability, and Collaborative Workspace management. Built to bridge the gap between static databases and cognitive reasoning, it gives enterprises a fully transparent, observed, and highly secure window into their knowledge bases.
+## What is real
 
-Inspired by industry leaders like **Perplexity Enterprise**, **Linear**, **Vercel**, and **LangSmith**, NexusRAG features a high-fidelity glassmorphic dashboard, real-time agent tracking, and a physical knowledge graph explorer.
+- **Auth:** accounts in the backend database, PBKDF2 password hashing, signed JWT sessions (`/api/v1/auth/*`).
+- **Ingestion:** upload PDF / DOCX / TXT / MD, sentence-aware token chunking, dense (OpenAI embeddings) plus sparse vectors stored in Qdrant. Each user's knowledge bases are namespaced per user.
+- **Retrieval:** query expansion, dense + sparse search, reciprocal rank fusion, rerank (Cohere if a key is set, otherwise a local term-overlap reranker).
+- **Answering:** a LangGraph pipeline (planner, retriever, reranker, reasoner, citation, validation). The reasoner calls an OpenAI chat model (`LLM_MODEL`, default `gpt-4o-mini`) when `OPENAI_API_KEY` is set and cites passages as `[n]`. The validator rejects answers that cite passages that were not provided. With no key, the backend returns plainly labelled raw excerpts, not a generated answer.
+- **Tests:** `pytest backend/tests` (auth, isolation between users, upload sanitizing, LLM path with a fake client, validation retry, rate limiting).
 
----
+## What is not done yet
 
-## ✨ Features at a Glance
+- The Dashboard, Graph, Analytics, Observability, Workspaces, Workflows and Settings pages show **sample data** (labelled in the UI). Only Documents, Search and login talk to the backend.
+- No evaluation set yet, so there is no accuracy or hallucination score.
+- No role-based access control, PII redaction, semantic cache or audit log. No password reset.
+- Deleting a document in the UI does not delete its vectors yet.
+- Semantic (dense) search runs only when `ALLOW_PAID_OPENAI=1` and `OPENAI_API_KEY` are both set. Otherwise chunks get a meaningless deterministic hash vector (tagged `dense_kind=hash-fallback`, never searched) and queries use sparse BM25 keyword search only. Existing real vectors are never modified. Without Qdrant or Postgres configured, the backend falls back to in-memory / SQLite storage, which is lost on restart (the UI shows this in the sidebar).
 
-### 1. 📊 AI Operations Command Center (Dashboard)
-* **Live Agent Activity Feed:** A real-time terminal tracing multi-agent sub-process operations (planning, filtering, validating).
-* **Telemetry Meters:** Monitor RAG Quality Scores, Semantic Cache Hit Rates, Vector Search Health, Token Ratios, and Hallucination Index scores.
-* **Latency Trackers:** Track execution times across standard models (GPT-4o, Claude 3.5 Sonnet, Cohere-Embed).
+## Configuration (backend environment)
 
-### 2. 🔍 Perplexity-Style Enterprise Search (`/search`)
-* **Hybrid Retrieval Shell:** Merges dense vector matches with sparse BM25 keyword rankings.
-* **Groundedness Gauges:** Evaluates answers for faithfulness (detects LLM hallucination).
-* **Citation Explorer & Chunk Viewer:** Highlights exact source chunks and displays Qdrant payload records.
-* **Agent Latency Trace:** LangSmith-style horizontal Gantt charts detailing sub-millisecond execution times per agent.
+| Variable | Purpose |
+|---|---|
+| `OPENAI_API_KEY` | embeddings and answer generation |
+| `LLM_MODEL` | chat model, default `gpt-4o-mini` |
+| `AUTH_SECRET` | signs login tokens (32+ chars). Required on Render/production: the app refuses to start without it |
+| `DATABASE_URL` | Postgres (users, query logs). Without it SQLite is used and is lost on redeploy |
+| `QDRANT_URL` / `QDRANT_API_KEY` (or `QDRANT_HOST`/`QDRANT_PORT`) | vector store |
+| `CORS_ORIGINS` | comma-separated allowed origins, e.g. the Vercel URL. Default `*` |
+| `TRUSTED_IP_HEADER` | header carrying the real client IP for rate limiting. Default empty (off: all limits use the socket peer). Enable only after verifying your host overwrites it |
+| `LLM_DAILY_LIMIT_PER_USER` / `LLM_DAILY_LIMIT_GLOBAL` | max LLM calls per user / in total per day (defaults 30 / 300); beyond that, excerpts are returned |
+| `LEGACY_OWNER_EMAIL` | this account can also read knowledge bases uploaded before per-user scoping |
+| `COHERE_API_KEY` | optional reranker |
 
-### 3. 🕸️ Interactive Knowledge Graph Explorer (`/graph`)
-* **SVG Force Canvas:** Visualizes connections between uploaded Documents, Semantic Chunks, and Extracted Concept Entities.
-* **Physical Node Drag & Pan:** Zoom, pan, and drag nodes to interact with the topology.
-* **Metadata Inspector Drawer:** Notion-style slide-over panel displaying degree centrality, PageRank scores, and parent-child relations.
+Frontend: `NEXT_PUBLIC_API_URL` = backend URL (see `.env.example`).
 
-### 4. 📂 Document Intelligence Center (`/documents`)
-* **OCR Ingestion Dropzone:** Supports PDF, DOCX, TXT, and MD files.
-* **Real-Time Parser Progress:** Stages parsing states from `ingesting` ➡️ `parsing` ➡️ `chunked` ➡️ `vectorized`.
-* **JSON Payload Exposer:** Inspects raw payloads formatted for Qdrant database clusters.
+## Run locally
 
-### 5. 🛡️ Collaborative Workspaces & Access Control (`/workspaces`)
-* **Role-Based Access Control (RBAC):** Manage team roles (Admin, Editor, Viewer).
-* **Access Matrix Switcher:** Turn read/write access on or off for individual collections.
-* **Secure IP Audit Logs:** Monitor IP addresses, actors, and events for compliance.
+```bash
+# backend (from repo root)
+pip install -r backend/requirements.txt
+python -m uvicorn backend.main:app --port 8000
+# tests
+pip install pytest && python -m pytest backend/tests
+# frontend
+npm install && NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
+```
 
-### 6. ⚙️ Smart Compliance & Settings (`/settings`)
-* **PII Redaction Guardrails:** Automatic scrubbing of Emails, Phone Numbers, SSNs, and private API keys before sending queries to external LLMs.
-* **Redis Semantic Cache Policy:** Bypasses expensive LLM invocations by storing similar query matches above set similarity thresholds.
+See `DEPLOYMENT_GUIDE.md` for the Vercel + Render deployment.
 
----
-
-## 🛠️ Technology Stack
-
-* **Frontend:** Next.js (React 19), Tailwind CSS / Vanilla CSS, Lucide Icons, glassmorphism backdrop filters.
-* **Backend:** FastAPI, Python 3.10+, SQLite/Postgres.
-* **Vector Store:** Qdrant Cloud Cluster / Local Memory Fallback.
-* **Semantic Caching:** Redis Cache / Local Memory Fallback.
-
----
-
-## 🚀 Getting Started
-
-### 📦 Prerequisites
-* Node.js (v18 or higher)
-* Python (v3.10 or higher)
-
-### 1. Backend Setup
-1. Navigate to the backend directory:
-   ```bash
-   cd backend
-   ```
-2. Create and activate a virtual environment:
-   ```bash
-   python -m venv venv
-   # On Windows
-   .\venv\Scripts\activate
-   # On macOS/Linux
-   source venv/bin/activate
-   ```
-3. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Start the FastAPI server:
-   ```bash
-   python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
-   ```
-   The backend API will be available at [http://127.0.0.1:8000](http://127.0.0.1:8000).
-
-### 2. Frontend Setup
-1. In the project root, install packages:
-   ```bash
-   npm install
-   ```
-2. Start the Next.js development server:
-   ```bash
-   npm run dev
-   ```
-3. Open [http://localhost:3000](http://localhost:3000) in your browser.
-
----
-
-## 💡 Developer Perspective: Why NexusRAG?
-Many RAG applications act like "black boxes" — you input a question and get a text output, but you never know *why* the model responded that way, *where* it pulled the data from, or *how* much it cost.
-
-NexusRAG was built to make retrieval explainable. By displaying intermediate agent planning logs, showing physical chunk nodes in a graph, and outputting execution trace waterfall charts, developers and operators get absolute visibility into the reasoning pipeline. 
-
----
-
-## 🔒 License
-This project is licensed under the MIT License - see the LICENSE file for details.
+## License
+MIT

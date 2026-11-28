@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { API_URL } from '@/lib/api';
 import { useAuth } from '@/context/auth-context';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/navigation';
@@ -17,6 +18,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
+  const [health, setHealth] = useState<any | null | false>(null);
+
+  useEffect(() => {
+    fetch(`${API_URL}/health`).then(r => r.json()).then(setHealth).catch(() => setHealth(false));
+  }, []);
 
   // Setup Cmd+K event listener
   useEffect(() => {
@@ -178,20 +184,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               Integrations status
             </div>
             <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between text-gray-400">
-                <span className="flex items-center">
-                  <span className="w-1.5 h-1.5 bg-accent-emerald rounded-full mr-2 animate-pulse"></span>
-                  Qdrant Vector DB
-                </span>
-                <span className="text-[10px] text-accent-emerald bg-accent-emerald/10 px-1 py-0.2 rounded font-mono">Synced</span>
-              </div>
-              <div className="flex items-center justify-between text-gray-400">
-                <span className="flex items-center">
-                  <span className="w-1.5 h-1.5 bg-accent-emerald rounded-full mr-2 animate-pulse"></span>
-                  OpenAI Models
-                </span>
-                <span className="text-[10px] text-accent-emerald bg-accent-emerald/10 px-1 py-0.2 rounded font-mono">Connected</span>
-              </div>
+              {[
+                { label: 'Backend API', ok: health ? true : health === null ? null : false, text: health ? 'Online' : health === null ? 'Checking' : 'Unreachable' },
+                { label: 'Vector store', ok: health?.vector_store?.qdrant === 'connected', text: health ? (health.vector_store?.qdrant === 'connected' ? 'Qdrant' : 'In-memory (not persistent)') : '-' },
+                { label: 'Database', ok: health?.database?.postgres === 'connected', text: health ? (health.database?.postgres === 'connected' ? 'Postgres' : 'SQLite (not persistent)') : '-' },
+              ].map(item => (
+                <div key={item.label} className="flex items-center justify-between text-gray-400">
+                  <span>{item.label}</span>
+                  <span className={`text-[10px] px-1 rounded font-mono ${item.ok ? 'text-accent-emerald bg-accent-emerald/10' : 'text-amber-300 bg-amber-500/10'}`}>{item.text}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -279,6 +281,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* SCROLLABLE VIEWPORT CONTENT */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden relative p-6 md:p-8 animate-fade-in">
+          {['/dashboard','/analytics','/graph','/knowledge-bases','/observability','/workspaces','/workflows','/settings'].includes(pathname || '') && (
+            <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-300">
+              Sample data: the numbers, charts and seeded items on this page are demo content and are not read from the backend. Real uploads are in Documents and real answers in Search &amp; Ask.
+            </div>
+          )}
           {children}
         </main>
       </div>

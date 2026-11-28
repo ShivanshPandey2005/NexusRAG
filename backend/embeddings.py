@@ -76,6 +76,16 @@ class EmbeddingGenerator:
             self.client = OpenAI(api_key=settings.OPENAI_API_KEY)
         self.sparse_encoder = BM25SparseEncoder()
 
+    @property
+    def semantic(self) -> bool:
+        """True only when real OpenAI embeddings are in use. Otherwise dense vectors are a
+        deterministic HASH placeholder with no meaning, never used for search."""
+        return self.client is not None
+
+    @property
+    def dense_kind(self) -> str:
+        return "openai" if self.semantic else "hash-fallback"
+
     def get_dense_embedding(self, text: str) -> List[float]:
         """Generates OpenAI dense vector embedding."""
         if not self.client:

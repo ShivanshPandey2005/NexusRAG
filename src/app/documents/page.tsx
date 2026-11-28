@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { apiFetch } from '@/lib/api';
 import { 
   FileText, UploadCloud, Search, Trash2, CheckCircle2, 
   Loader2, Filter, AlertCircle, Eye, EyeOff, LayoutPanelLeft, Sparkles, BookOpen
@@ -41,7 +42,7 @@ export default function DocumentsPage() {
 
   const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation(); // Avoid selecting the row
-    if (confirm('Are you sure you want to delete this document? Vector index records will be deleted.')) {
+    if (confirm('Are you sure you want to delete this document? It is removed from this list only; its indexed chunks are not deleted from the vector store yet.')) {
       const updated = docs.filter(d => d.id !== id);
       setDocs(updated);
       saveDocs(updated);
@@ -95,61 +96,39 @@ export default function DocumentsPage() {
 
       setUploadingFiles(prev => [...prev, name]);
 
-      // Create simulated new document
-      setTimeout(() => {
-        const docId = `doc-${Math.random().toString(36).substring(2, 6)}`;
-        const chunksCount = Math.max(Math.floor(size / 350), 2);
-        
-        const newDoc: Document = {
-          id: docId,
-          name: name,
-          type: ext as any,
-          kbId: targetKb.id,
-          kbName: targetKb.name,
-          sizeBytes: size,
-          chunkCount: 0, // Starts at 0, goes up when vectorized
-          uploadDate: new Date().toISOString(),
-          status: 'ingesting',
-          tags: [ext?.toUpperCase() || 'FILE', 'User Upload'],
-          author: 'Self (Uploaded)',
-          metadata: {
-            title: name.replace(/\.[^/.]+$/, "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-            description: `User uploaded file. Format: ${ext?.toUpperCase()}. size: ${(size / 1000).toFixed(1)} KB`
-          },
-          content: `This is a preview representation of the parsed content of the document: ${name}. Standard semantic chunking splits sentences based on punctuation and context. It is indexed inside collection: ${targetKb.name}.`
-        };
+      const form = new FormData();
+      form.append('kb_id', targetKb.id);
+      form.append('kb_name', targetKb.name);
+      form.append('file', file);
 
-        // Add to state
-        setDocs(prev => {
-          const updated = [newDoc, ...prev];
-          saveDocs(updated);
-          return updated;
-        });
-
-        // Remove from upload list
-        setUploadingFiles(prev => prev.filter(f => f !== name));
-
-        // Simulate processing flow: ingesting -> parsing -> chunked -> vectorized
-        triggerIngestionSimulation(docId, chunksCount);
-      }, 1500);
+      apiFetch('/api/v1/ingest/upload', { method: 'POST', body: form })
+        .then((data: any) => {
+          const newDoc: Document = {
+            id: `doc-${Date.now().toString(36)}`,
+            name: data.filename || name,
+            type: ext as any,
+            kbId: targetKb.id,
+            kbName: targetKb.name,
+            sizeBytes: size,
+            chunkCount: data.chunk_count ?? 0,
+            uploadDate: new Date().toISOString(),
+            status: 'vectorized',
+            tags: [ext?.toUpperCase() || 'FILE', 'Uploaded'],
+            author: data.metadata?.author || 'Unknown',
+            metadata: {
+              title: data.metadata?.title || name,
+              description: data.metadata?.description || ''
+            }
+          };
+          setDocs(prev => {
+            const updated = [newDoc, ...prev];
+            saveDocs(updated);
+            return updated;
+          });
+        })
+        .catch((err: any) => alert(`Upload failed for ${name}: ${err.message}`))
+        .finally(() => setUploadingFiles(prev => prev.filter(f => f !== name)));
     });
-  };
-
-  const triggerIngestionSimulation = (docId: string, finalChunks: number) => {
-    // 1. Ingesting to Parsing
-    setTimeout(() => {
-      updateDocStatus(docId, 'parsing', 0);
-      
-      // 2. Parsing to Chunked
-      setTimeout(() => {
-        updateDocStatus(docId, 'chunked', finalChunks);
-        
-        // 3. Chunked to Vectorized
-        setTimeout(() => {
-          updateDocStatus(docId, 'vectorized', finalChunks);
-        }, 1200);
-      }, 1000);
-    }, 1000);
   };
 
   const updateDocStatus = (id: string, status: Document['status'], chunks: number) => {

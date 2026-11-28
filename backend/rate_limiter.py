@@ -1,6 +1,7 @@
 import time
 from fastapi import Request, HTTPException, status
 from backend.memory import memory_service
+from backend.config import settings
 
 class RateLimiter:
     """
@@ -50,14 +51,15 @@ class RateLimiter:
         return allowed
 
     async def __call__(self, request: Request):
-        # Extract IP address from request headers or direct client host
-        ip = request.headers.get("x-forwarded-for")
-        if not ip:
-            ip = request.client.host if request.client else "unknown_ip"
-            
-        # Parse first IP in forwarded list if behind a proxy
-        if "," in ip:
-            ip = ip.split(",")[0].strip()
+        # Client IP: X-Forwarded-For is client-appendable and Render sits behind several
+        # proxies (so its rightmost entry is an internal hop shared by everyone). Use the
+        # single header the edge (Cloudflare on Render) overwrites, configurable via
+        # TRUSTED_IP_HEADER; otherwise fall back to the socket peer. Only safe because the
+        # service is reachable solely through that edge. Set TRUSTED_IP_HEADER="" to ignore headers.
+        header = settings.TRUSTED_IP_HEADER.strip().lower()
+        ip = (request.headers.get(header) if header else None) or \
+             (request.client.host if request.client else "unknown_ip")
+        ip = ip.split(",")[0].strip()
             
         if not self.is_allowed(ip):
             raise HTTPException(

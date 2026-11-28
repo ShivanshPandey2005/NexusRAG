@@ -40,6 +40,14 @@ class DbLongTermMemory(Base):
     value = Column(Text, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow)
 
+class DbUser(Base):
+    __tablename__ = "users"
+    id = Column(String(50), primary_key=True)
+    email = Column(String(255), unique=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
 class DbQueryLog(Base):
     __tablename__ = "query_logs"
     id = Column(String(50), primary_key=True)
@@ -220,6 +228,23 @@ class MemoryStorageManager:
         except Exception as e:
             print(f"DB Error logging query: {e}")
             db.rollback()
+        finally:
+            db.close()
+
+    def get_query_metrics(self) -> Dict[str, Any]:
+        """Real aggregates over logged queries (no hardcoded numbers)."""
+        db = self.SessionLocal()
+        try:
+            rows = db.query(DbQueryLog).all()
+            n = len(rows)
+            return {
+                "total_queries": n,
+                "avg_latency_ms": int(sum(r.latency_ms or 0 for r in rows) / n) if n else 0,
+                "total_tokens_estimated": sum(r.tokens_used or 0 for r in rows),
+            }
+        except Exception as e:
+            print(f"DB Error computing metrics: {e}")
+            return {"total_queries": 0, "avg_latency_ms": 0, "total_tokens_estimated": 0}
         finally:
             db.close()
 

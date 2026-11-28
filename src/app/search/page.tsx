@@ -6,7 +6,15 @@ import {
   HelpCircle, ChevronDown, ChevronUp, AlertCircle, RefreshCw, ThumbsUp, ThumbsDown, 
   CheckCircle, ArrowRight, Eye, ShieldCheck, Cpu, Target, Layers, Zap
 } from 'lucide-react';
-import { getStoredKBs, getStoredQueries, saveQueries, QueryLog, KnowledgeBase } from '@/lib/db-mock';
+import { apiFetch } from '@/lib/api';
+import { getStoredKBs, QueryLog, KnowledgeBase } from '@/lib/db-mock';
+
+// Real search history only (the old seeded sample queries are not shown here)
+const HISTORY_KEY = 'nexusrag_search_history_v2';
+const getStoredQueries = (): QueryLog[] => {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; }
+};
+const saveQueries = (q: QueryLog[]) => localStorage.setItem(HISTORY_KEY, JSON.stringify(q.slice(0, 50)));
 
 export default function SearchAskPage() {
   const [mounted, setMounted] = useState(false);
@@ -18,6 +26,7 @@ export default function SearchAskPage() {
   const [queryInput, setQueryInput] = useState('');
   const [activeQuery, setActiveQuery] = useState<QueryLog | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [streamingText, setStreamingText] = useState('');
   
   // Right side panel active chunk details
@@ -56,6 +65,7 @@ export default function SearchAskPage() {
     
     if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
     setIsSearching(true);
+    setSearchError(null);
     setStreamingText('');
     setActiveSourceIndex(0);
     
@@ -63,121 +73,57 @@ export default function SearchAskPage() {
       ? (kbs[0]?.name || 'All Databases')
       : (kbs.find(kb => kb.id === selectedKb)?.name || 'Collection');
       
-    setTimeout(() => {
-      // Custom mock result generation based on query keyword matches
-      const isMedical = text.toLowerCase().includes('medical') || text.toLowerCase().includes('patients') || text.toLowerCase().includes('cancer');
-      const isHR = text.toLowerCase().includes('hours') || text.toLowerCase().includes('work') || text.toLowerCase().includes('vacation');
-      
-      let responseContent = '';
-      let sources = [];
-      
-      if (isMedical) {
-        responseContent = `According to the oncology guidelines in **Medical Documents** (specifically [oncology_treatment_protocols_2026.docx](doc-oncology)), chemotherapy dosages are strictly calculated based on Body Surface Area (BSA) using the **Mosteller formula**:\n\n$$\\text{BSA} (m^2) = \\sqrt{\\frac{\\text{Height (cm)} \\times \\text{Weight (kg)}}{3600}}$$\n\n### Critical Clinical Parameters:\n1. **Pre-infusion Count:** Absolute Neutrophil Count (ANC) must be $\\ge 1,500/\\mu\\text{L}$ and platelets $\\ge 100,000/\\mu\\text{L}$.\n2. **Pembrolizumab Combination:** Administer fixed 200mg IV dose combined with BSA-calculated chemotherapy cycles.`;
-        sources = [
-          {
-            title: 'oncology_treatment_protocols_2026.docx',
-            chunkId: 'doc-oncology#chunk-12',
-            score: 0.985,
-            snippet: 'Chemotherapy dosing calculates BSA strictly via the Mosteller formula. Baseline count checks mandate ANC >= 1500 and platelets >= 100,000.'
-          },
-          {
-            title: 'oncology_treatment_protocols_2026.docx',
-            chunkId: 'doc-oncology#chunk-15',
-            score: 0.892,
-            snippet: 'Combination therapy with Pembrolizumab requires a static 200mg IV dosing along with BSA weight adjustments for primary agents.'
-          }
-        ];
-      } else if (isHR) {
-        responseContent = `Based on the [employee_handbook_2026.md](doc-handbook) in the **Company Knowledge** base, NexusRAG operates remote-first with these requirements:\n\n### Core Hours:\n- The synchronous window is **10:00 AM to 3:00 PM EST**, during which employees are expected to be available for team huddles.\n\n### Core Values:\n1. **Radical Transparency:** Sharing draft work early, documenting design decisions.\n2. **First-Principles Thinking:** Deconstructing issues to baseline truths.\n3. **Extreme Ownership:** Managing projects end-to-end.`;
-        sources = [
-          {
-            title: 'employee_handbook_2026.md',
-            chunkId: 'doc-handbook#chunk-2',
-            score: 0.978,
-            snippet: 'NexusRAG core async window is 10:00 AM to 3:00 PM EST. Core tenets emphasize Radical Transparency, First-Principles, and Extreme Ownership.'
-          }
-        ];
-      } else {
-        responseContent = `Based on the **AI Research** database (specifically [attention_is_all_you_need.pdf](doc-transformer)), the Transformer architecture replaces recurrent connections with self-attention. \n\n### Core Tenets:\n1. **Parallelization:** Matrix multiplications map sequences simultaneously rather than sequentially in O(1) operations.\n2. **Positional Encoding:** Sinusoidal signals are added to embeddings to preserve sequence ordering.`;
-        sources = [
-          {
-            title: 'attention_is_all_you_need.pdf',
-            chunkId: 'doc-transformer#chunk-1',
-            score: 0.942,
-            snippet: 'We propose a new sequence transduction architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence entirely.'
-          },
-          {
-            title: 'deep_reasoning_llms_survey.pdf',
-            chunkId: 'doc-reasoning#chunk-4',
-            score: 0.845,
-            snippet: 'System 2 slow-thinking structures utilize process-supervised reinforcement learning (PRMs) to evaluate intermediate reasoning steps.'
-          }
-        ];
-      }
+    const kbIds = selectedKb === 'all' ? kbs.map(kb => kb.id) : [selectedKb];
+    const started = Date.now();
 
-      const mockResult: QueryLog = {
-        id: `q-${Math.random().toString(36).substring(2, 6)}`,
+    apiFetch('/api/v1/query', {
+      method: 'POST',
+      body: JSON.stringify({
         query: text,
-        response: responseContent,
-        latencyMs: 1220 + Math.floor(Math.random() * 600),
-        accuracy: 96.0 + Math.floor(Math.random() * 3),
-        timestamp: new Date().toISOString(),
-        kbName: targetKbName,
-        tokensUsed: 450 + Math.floor(Math.random() * 300),
-        steps: [
-          {
-            agent: 'Query Planner Agent',
-            action: 'PII Check & HyDE',
-            status: 'completed',
-            durationMs: 180,
-            logs: ['PII Compliance: Anonymized email structures.', 'HyDE: Formulated conceptual target answer vector.']
-          },
-          {
-            agent: 'Retrieval Agent',
-            action: 'Qdrant Fetch',
-            status: 'completed',
-            durationMs: 380,
-            logs: ['Dense match search: 2 matches.', 'Sparse BM25 match search: 3 matches.']
-          },
-          {
-            agent: 'Reranking Agent',
-            action: 'RRF & Cohere Rerank',
-            status: 'completed',
-            durationMs: 280,
-            logs: ['Reciprocal Rank Fusion completed.', 'Cohere Rerank english-v3.0 scoring completed.']
-          },
-          {
-            agent: 'Validation Agent',
-            action: 'Groundedness Critic',
-            status: 'completed',
-            durationMs: 310,
-            logs: ['Checking claims against source context.', 'Groundedness score: 100% (passed).']
-          }
-        ],
-        sources: sources
-      };
-
-      setActiveQuery(mockResult);
-      
-      let charIdx = 0;
-      const fullResponse = mockResult.response;
-      setIsSearching(false);
-      
-      streamIntervalRef.current = setInterval(() => {
-        setStreamingText(fullResponse.substring(0, charIdx + 4));
-        charIdx += 4;
-        if (charIdx >= fullResponse.length) {
-          if (streamIntervalRef.current) clearInterval(streamIntervalRef.current);
-          
-          setQueries(prev => {
-            const updated = [mockResult, ...prev];
-            saveQueries(updated);
-            return updated;
-          });
-        }
-      }, 15);
-      
-    }, 1200);
+        kb_id: kbIds[0] || 'default',
+        kb_ids: kbIds.length ? kbIds : undefined,
+        conversation_id: 'web-session'
+      })
+    })
+      .then((data: any) => {
+        const mode: string = data.generation_mode;
+        const result: QueryLog = {
+          id: `q-${Date.now().toString(36)}`,
+          query: text,
+          response: data.response,
+          latencyMs: data.latency_ms ?? Date.now() - started,
+          accuracy: 0, // no evaluation set yet: not displayed as a metric
+          timestamp: new Date().toISOString(),
+          kbName: targetKbName,
+          tokensUsed: data.tokens_used ?? 0,
+          steps: (data.trace_logs || []).map((t: any) => ({
+            agent: t.agent,
+            action: t.action,
+            status: 'completed' as const,
+            durationMs: t.duration_ms ?? 0,
+            logs: [t.details]
+          })),
+          sources: (data.citations || []).map((c: any, i: number) => ({
+            title: c.title,
+            chunkId: `[${i + 1}] ${c.chunk_id}`,
+            score: c.score,
+            snippet: c.snippet
+          }))
+        };
+        setActiveQuery(result);
+        setIsSearching(false);
+        setStreamingText(result.response);
+        setQueries(prev => {
+          const updated = [result, ...prev];
+          saveQueries(updated);
+          return updated;
+        });
+      })
+      .catch((err: any) => {
+        setIsSearching(false);
+        setStreamingText('');
+        setSearchError(err.message || 'Search failed');
+      });
   };
 
   const handleFeedback = (type: 'positive' | 'negative') => {
@@ -192,9 +138,8 @@ export default function SearchAskPage() {
   };
 
   const suggestedQuestions = [
-    "What is the Mosteller formula calculation rules?",
-    "Show company core hours and PTO policies.",
-    "What is the self-attention mechanism in Transformers?"
+    "Summarize the key points of my documents.",
+    "What does this document say about pricing?"
   ];
 
   const activeSource = activeQuery?.sources[activeSourceIndex];
@@ -253,12 +198,15 @@ export default function SearchAskPage() {
             </select>
           </div>
           <div className="text-[10px] text-muted font-mono">
-            PERPLEXITY ENTERPRISE SHELL
+            LIVE BACKEND
           </div>
         </div>
 
         {/* Scrollable Conversation Content */}
         <div className="flex-1 overflow-y-auto p-6 space-y-8 scrollbar-thin">
+          {searchError && !isSearching && (
+            <div className="text-xs text-red-400 border border-red-500/30 rounded-lg p-3">{searchError}</div>
+          )}
           {isSearching ? (
             <div className="flex flex-col items-center justify-center py-20 space-y-4">
               <RefreshCw className="w-6 h-6 text-primary animate-spin" />
@@ -374,23 +322,14 @@ export default function SearchAskPage() {
         {activeQuery ? (
           <div className="space-y-6">
             
-            {/* Confidence Score & Quality Card (Enterprise Feature #10) */}
+            {/* Retrieval summary: real values only (no evaluation set yet, so no accuracy score) */}
             <div className="glass-panel p-5 rounded-xl border-white/5 flex items-center justify-between">
               <div className="space-y-1">
-                <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block">Retrieval Confidence</span>
-                <div className="flex items-baseline space-x-1">
-                  <span className="text-xl font-black text-white tracking-tight">{activeQuery.accuracy}%</span>
-                  <span className="text-[9px] text-accent-emerald font-semibold font-mono">GROUNDED</span>
-                </div>
-                <span className="text-[9px] text-muted block">Faithfulness evaluation score</span>
+                <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block">Retrieved Sources</span>
+                <span className="text-xl font-black text-white tracking-tight">{activeQuery.sources.length}</span>
+                <span className="text-[9px] text-muted block">{activeQuery.latencyMs} ms{activeQuery.tokensUsed ? ` · ${activeQuery.tokensUsed} tokens` : ''}</span>
               </div>
-              <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
-                <svg className="w-full h-full transform -rotate-90">
-                  <circle cx="24" cy="24" r="18" stroke="rgba(255,255,255,0.03)" strokeWidth="3.5" fill="transparent" />
-                  <circle cx="24" cy="24" r="18" stroke="#10b981" strokeWidth="3.5" fill="transparent" strokeDasharray="113" strokeDashoffset={113 - (113 * activeQuery.accuracy) / 100} strokeLinecap="round" />
-                </svg>
-                <Target className="w-4 h-4 text-accent-emerald absolute" />
-              </div>
+              <Target className="w-5 h-5 text-accent-emerald" />
             </div>
 
             {/* Sources Citations list (Interactive list) */}
@@ -418,7 +357,7 @@ export default function SearchAskPage() {
                       </div>
                       <h4 className="text-xs font-bold text-white truncate">{src.title}</h4>
                       <div className="text-[10px] text-accent-emerald font-semibold font-mono mt-1">
-                        Score: {(src.score * 100).toFixed(1)}% match
+                        Retrieval score: {src.score.toFixed(3)} (uncalibrated)
                       </div>
                     </div>
                   );

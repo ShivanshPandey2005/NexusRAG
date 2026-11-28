@@ -66,7 +66,8 @@ class QdrantVectorStore:
                     "doc_id": doc_id,
                     "chunk_index": chunk["chunk_index"],
                     "content": chunk["content"],
-                    **metadata_base
+                    **metadata_base,
+                    "dense_kind": embedding_service.dense_kind
                 }
                 
                 self.fallback_db[chunk_id] = {
@@ -89,7 +90,8 @@ class QdrantVectorStore:
                 "doc_id": doc_id,
                 "chunk_index": chunk["chunk_index"],
                 "content": chunk["content"],
-                **metadata_base
+                **metadata_base,
+                "dense_kind": embedding_service.dense_kind
             }
             
             points.append(
@@ -143,14 +145,17 @@ class QdrantVectorStore:
             print(f"Qdrant delete failed: {e}")
 
     def query_dense(self, collection_name: str, query_text: str, kb_id: str, limit: int = 15) -> List[Dict[str, Any]]:
-        """Dense semantic search."""
+        """Dense semantic search. Disabled (returns []) unless real embeddings are configured;
+        hash-fallback vectors are never searched and existing real vectors are left untouched."""
+        if not embedding_service.semantic:
+            return []
         query_vector = embedding_service.get_dense_embedding(query_text)
         
         if self.use_fallback:
             import numpy as np
             scores = []
             for cid, data in self.fallback_db.items():
-                if data["payload"]["kb_id"] != kb_id:
+                if data["payload"]["kb_id"] != kb_id or data["payload"].get("dense_kind") == "hash-fallback":
                     continue
                 # Cosine similarity
                 a = np.array(query_vector)
@@ -171,6 +176,12 @@ class QdrantVectorStore:
                         models.FieldCondition(
                             key="kb_id",
                             match=models.MatchValue(value=kb_id)
+                        )
+                    ],
+                    must_not=[
+                        models.FieldCondition(
+                            key="dense_kind",
+                            match=models.MatchValue(value="hash-fallback")
                         )
                     ]
                 ),

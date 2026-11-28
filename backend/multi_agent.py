@@ -5,11 +5,14 @@ from langgraph.graph import StateGraph, END
 from backend.retrieval import retrieval_engine
 from backend.memory import memory_service
 from backend.config import settings
+from backend.llm import generate_answer
 
 # 1. State Definition
 class AgentState(TypedDict):
     query: str
     kb_id: str
+    kb_ids: List[str]
+    user_id: str
     conversation_id: str
     messages: List[BaseMessage]
     expanded_queries: List[str]
@@ -21,6 +24,9 @@ class AgentState(TypedDict):
     current_agent: str
     trace_logs: List[Dict[str, Any]] # For dashboard timeline logging
     error_count: int
+    generation_mode: str
+    tokens_used: int
+    context_chunks: List[Dict[str, Any]]
 
 # Utility to log trace updates
 def add_trace(state: AgentState, agent: str, action: str, details: str, duration_ms: int = 0) -> List[Dict[str, Any]]:
@@ -62,15 +68,15 @@ def query_planner_agent(state: AgentState) -> Dict[str, Any]:
 def retrieval_agent(state: AgentState) -> Dict[str, Any]:
     """2. Retrieval Agent: Queries vector store (dense + sparse) for all terms."""
     start_time = time.time()
-    kb_id = state["kb_id"]
+    kb_ids = state.get("kb_ids") or [state["kb_id"]]
     expansions = state.get("expanded_queries", [state["query"]])
     
     all_chunks = []
     # Search each expansion variation
     for q in expansions:
         # Fetch dense and sparse chunks (fused via RRF inside retrieve)
-        chunks = retrieval_engine.retrieve("nexusrag", q, kb_id)
-        all_chunks.extend(chunks)
+        for kb in kb_ids:
+            all_chunks.extend(retrieval_engine.retrieve("nexusrag", q, kb))
         
     # Deduplicate candidate chunks
     seen_ids = set()
@@ -105,10 +111,15 @@ def reranking_agent(state: AgentState) -> Dict[str, Any]:
     reranked = retrieval_engine.rerank_results(query, chunks)
     
     # Filter by configured threshold
-    filtered_reranked = [
-        c for c in reranked 
-        if c.get("score", 0.0) >= settings.RERANK_RELEVANCE_THRESHOLD
-    ]
+    # The 0.45 threshold is calibrated for Cohere relevance scores; the local
+    # overlap reranker applies its own cutoff, so don't double-filter it.
+    if retrieval_engine.cohere_client:
+        filtered_reranked = [
+            c for c in reranked
+            if c.get("score", 0.0) >= settings.RERANK_RELEVANCE_THRESHOLD
+        ]
+    else:
+        filtered_reranked = reranked
     
     duration = int((time.time() - start_time) * 1000)
     updated_logs = add_trace(
@@ -131,40 +142,24 @@ def reasoning_agent(state: AgentState) -> Dict[str, Any]:
     query = state["query"]
     chunks = state.get("reranked_chunks", [])
     
-    # Compress context to fit limits
+    # Compress context to fit limits, then generate (real LLM when configured)
     compressed_chunks = retrieval_engine.compress_context(chunks)
-    context_str = "\n\n".join([
-        f"Source: {c['payload']['name']} (ID: {c['id']})\nContent: {c['payload']['content']}"
-        for c in compressed_chunks
-    ])
-    
-    # Mock LLM generation for responsive local runs
-    # In production, this would call OpenAI/Gemini/Anthropic chat endpoint
-    time.sleep(0.5) # Simulate generation latency
-    response_text = ""
-    
-    if not compressed_chunks:
-        response_text = "I searched the knowledge base but could not find specific references matching your query. Could you add more details?"
-    else:
-        # Generate clean simulation matching context
-        response_text = f"Based on the documents in this collection, here is the synthesized summary:\n\n"
-        for idx, chunk in enumerate(compressed_chunks[:2]):
-            name = chunk["payload"]["name"]
-            snippet = chunk["payload"]["content"][:120] + "..."
-            response_text += f"- **{name}** references: \"{snippet}\"\n"
-        response_text += f"\nThis resolves the query regarding '{query}' with high confidence."
-        
+    response_text, mode, tokens = generate_answer(query, compressed_chunks, state.get("user_id", "anon"))
+
     duration = int((time.time() - start_time) * 1000)
     updated_logs = add_trace(
         state, 
         "Reasoning Agent", 
         "Synthesis Generation", 
-        f"Generated response size: {len(response_text)} chars", 
+        f"Generated response via {mode} ({len(response_text)} chars)", 
         duration
     )
     
     return {
         "final_response": response_text,
+        "generation_mode": mode,
+        "tokens_used": tokens,
+        "context_chunks": compressed_chunks,
         "trace_logs": updated_logs,
         "current_agent": "Citation Agent"
     }
@@ -173,7 +168,7 @@ def citation_agent(state: AgentState) -> Dict[str, Any]:
     """5. Citation Agent: Formulates citation maps linking segments back to Qdrant IDs."""
     start_time = time.time()
     response = state.get("final_response", "")
-    chunks = state.get("reranked_chunks", [])
+    chunks = state.get("context_chunks", [])  # same order as [n] markers in the answer
     
     citations = []
     # Identify which chunk IDs appear or are referenced in the response
@@ -210,14 +205,25 @@ def validation_agent(state: AgentState) -> Dict[str, Any]:
     response = state.get("final_response", "")
     chunks = state.get("reranked_chunks", [])
     
-    # Heuristic validation check: response shouldn't be empty or contain errors
+    # Groundedness check: an LLM answer must cite only passages that exist (or
+    # explicitly say nothing was found). Extractive/empty answers are accepted as-is.
+    import re
     passed = "passed"
-    details = "Validation checks passed: 100% groundedness score"
-    
+    details = "Validation passed"
+    mode = state.get("generation_mode", "none")
+    n_ctx = len(state.get("context_chunks", []))
     if len(response) < 10:
-        passed = "failed"
-        details = "Validation failed: Response is too short or empty."
-        
+        passed, details = "failed", "Validation failed: response is too short or empty."
+    elif mode == "llm":
+        cited = {int(x) for x in re.findall(r"\[(\d+)\]", response)}
+        said_not_found = "could not find" in response.lower() or "couldn't find" in response.lower()
+        if cited and not cited.issubset(set(range(1, n_ctx + 1))):
+            passed, details = "failed", "Validation failed: answer cites a passage that was not provided."
+        elif not cited and not said_not_found:
+            passed, details = "failed", "Validation failed: answer has no citations."
+        else:
+            details = f"Validation passed: cited passages {sorted(cited)} of {n_ctx}"
+
     duration = int((time.time() - start_time) * 1000)
     updated_logs = add_trace(
         state, 
@@ -229,6 +235,7 @@ def validation_agent(state: AgentState) -> Dict[str, Any]:
     
     return {
         "validation_status": passed,
+        "error_count": state.get("error_count", 0) + (1 if passed == "failed" else 0),
         "trace_logs": updated_logs,
         "current_agent": "supervisor"
     }
@@ -286,7 +293,7 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "retriever": "retriever",
-        "END": END
+        END: END
     }
 )
 workflow.add_conditional_edges(
@@ -294,7 +301,7 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "reranker": "reranker",
-        "END": END
+        END: END
     }
 )
 workflow.add_conditional_edges(
@@ -302,7 +309,7 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "reasoner": "reasoner",
-        "END": END
+        END: END
     }
 )
 workflow.add_conditional_edges(
@@ -310,7 +317,7 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "citation": "citation",
-        "END": END
+        END: END
     }
 )
 workflow.add_conditional_edges(
@@ -318,7 +325,7 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "validator": "validator",
-        "END": END
+        END: END
     }
 )
 workflow.add_conditional_edges(
@@ -326,17 +333,19 @@ workflow.add_conditional_edges(
     supervisor_router,
     {
         "query_planner": "query_planner", # Loopback retry path
-        "END": END
+        END: END
     }
 )
 
 multi_agent_graph = workflow.compile()
 
 # Execution Wrapper Helper
-def execute_multi_agent_query(query: str, kb_id: str, conversation_id: str) -> Dict[str, Any]:
+def execute_multi_agent_query(query: str, kb_id: str, conversation_id: str, kb_ids: List[str] = None, user_id: str = "anon") -> Dict[str, Any]:
     initial_state: AgentState = {
         "query": query,
         "kb_id": kb_id,
+        "kb_ids": kb_ids or [kb_id],
+        "user_id": user_id,
         "conversation_id": conversation_id,
         "messages": [HumanMessage(content=query)],
         "expanded_queries": [],
@@ -347,7 +356,10 @@ def execute_multi_agent_query(query: str, kb_id: str, conversation_id: str) -> D
         "validation_status": "pending",
         "current_agent": "Query Planner Agent",
         "trace_logs": [],
-        "error_count": 0
+        "error_count": 0,
+        "generation_mode": "none",
+        "tokens_used": 0,
+        "context_chunks": []
     }
     
     # Run Graph execution
@@ -360,7 +372,7 @@ def execute_multi_agent_query(query: str, kb_id: str, conversation_id: str) -> D
         query=query,
         response=final_output["final_response"],
         latency_ms=latency_ms,
-        tokens_used=len(final_output["final_response"]) // 3, # Estimate
+        tokens_used=final_output.get("tokens_used", 0),
         kb_name=kb_id # Map to collection
     )
     
@@ -369,5 +381,7 @@ def execute_multi_agent_query(query: str, kb_id: str, conversation_id: str) -> D
         "response": final_output["final_response"],
         "latency_ms": latency_ms,
         "citations": final_output["citations"],
-        "trace_logs": final_output["trace_logs"]
+        "trace_logs": final_output["trace_logs"],
+        "generation_mode": final_output.get("generation_mode", "none"),
+        "tokens_used": final_output.get("tokens_used", 0)
     }
