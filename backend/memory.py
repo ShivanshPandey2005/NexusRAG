@@ -231,11 +231,11 @@ class MemoryStorageManager:
         finally:
             db.close()
 
-    def get_query_metrics(self) -> Dict[str, Any]:
-        """Real aggregates over logged queries (no hardcoded numbers)."""
+    def get_query_metrics(self, user_id: str) -> Dict[str, Any]:
+        """Real aggregates over this user's logged queries (kb_name is stored as "user_id:kb_id")."""
         db = self.SessionLocal()
         try:
-            rows = db.query(DbQueryLog).all()
+            rows = db.query(DbQueryLog).filter(DbQueryLog.kb_name.like(f"{user_id}:%")).all()
             n = len(rows)
             return {
                 "total_queries": n,
