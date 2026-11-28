@@ -53,3 +53,6 @@ See `DEPLOYMENT_GUIDE.md` for the Vercel + Render deployment.
 
 ## License
 MIT
+
+
+Live demo: sample rows in the UI are labeled "(sample)"; uploaded documents are indexed for keyword search.
