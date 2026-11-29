@@ -97,12 +97,15 @@ export default function SettingsPage() {
           {/* TAB 1: INTEGRATIONS */}
           {activeTab === 'integrations' && (
             <form onSubmit={handleSave} className="space-y-6">
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Demo only: these fields are disabled and nothing here is saved or used. Provider keys are set on the server.
+              </div>
               <div>
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">API Keys & Model Providers</h3>
                 <p className="text-xs text-muted mt-1">Manage credentials for external LLM reasoning nodes and vector clusters.</p>
               </div>
 
-              <div className="space-y-4 pt-4 border-t border-white/5">
+              <fieldset disabled className="space-y-4 pt-4 border-t border-white/5 opacity-60">
                 {/* OpenAI */}
                 <div className="space-y-1.5 text-left">
                   <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block">OpenAI Private Key</label>
@@ -173,14 +176,14 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </div>
-              </div>
+              </fieldset>
 
               <button
-                type="submit"
-                className="inline-flex items-center space-x-2 py-2 px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-md shadow-primary/10 cursor-pointer active:scale-95 transition-all"
+                type="submit" disabled
+                className="inline-flex items-center space-x-2 py-2 px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-md shadow-primary/10 cursor-not-allowed opacity-50 transition-all"
               >
                 <Save className="w-4 h-4" />
-                <span>Save API Keys</span>
+                <span>Save API Keys (demo, disabled)</span>
               </button>
             </form>
           )}
